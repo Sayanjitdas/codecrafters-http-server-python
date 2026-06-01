@@ -40,11 +40,12 @@ def handle_request(request_text):
 def main():
     with socket.create_server(("localhost",4221)) as serve_sockt:
         print("Server is listening on localhost:4221")
-        connection, addr =serve_sockt.accept()
-        request_text = (connection.recv(1024).decode('utf-8'))
-        response_text = handle_request(request_text)
-        connection.sendall(response_text.encode('utf-8'))
-        print(f"Address: {addr}")
+        while True:
+            connection, addr =serve_sockt.accept()
+            request_text = (connection.recv(1024).decode('utf-8'))
+            response_text = handle_request(request_text)
+            connection.sendall(response_text.encode('utf-8'))
+            print(f"Address: {addr}")
 
 
 if __name__ == "__main__":
