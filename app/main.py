@@ -1,4 +1,5 @@
 import socket  # noqa: F401
+import threading  # noqa: F401
 
 def url_endpoint_parser(request_text):
     """
@@ -36,16 +37,21 @@ def handle_request(request_text):
     else:
         return "HTTP/1.1 404 Not Found\r\n\r\n"
 
+def handle_client(connection, addr):
+    request_text = (connection.recv(1024).decode('utf-8'))
+    response_text = handle_request(request_text)
+    connection.sendall(response_text.encode('utf-8'))
+    print(f"Address: {addr}")
+    connection.close()
 
 def main():
     with socket.create_server(("localhost",4221)) as serve_sockt:
         print("Server is listening on localhost:4221")
         while True:
             connection, addr =serve_sockt.accept()
-            request_text = (connection.recv(1024).decode('utf-8'))
-            response_text = handle_request(request_text)
-            connection.sendall(response_text.encode('utf-8'))
-            print(f"Address: {addr}")
+            client_thread = threading.Thread(target=handle_client, args=(connection, addr))
+            client_thread.daemon = True # Daemonize thread to ensure it exits when the main program does
+            client_thread.start()
 
 
 if __name__ == "__main__":
