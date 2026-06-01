@@ -1,19 +1,41 @@
 import socket  # noqa: F401
 
-def handle_request(request_text):
+def url_endpoint_parser(request_text):
+    """
+    Parses the URL endpoint and returns the decoded path.
+    """
     lines = request_text.splitlines()
     method, path, version = lines[0].split()
     print(f"Method: {method}")
     print(f"Path: {path}")
     print(f"Version: {version}")
+    return path
+
+def get_user_agent(request_text):
+    lines = request_text.splitlines()
+    for line in lines:
+        line = line.strip().lower()
+        if line.startswith("user-agent:"):
+            return line[len("user-agent: "):]
+    return None
+
+def handle_request(request_text):
+    path = url_endpoint_parser(request_text)
     if path == "/":
         return "HTTP/1.1 200 OK\r\n\r\n"
     elif path.startswith("/echo/"):
         echo_text = path[len("/echo/"):]
         print(f"Echo text: {echo_text}")
         return f"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {len(echo_text)}\r\n\r\n{echo_text}"
+    elif path == "/user-agent":
+        user_agent = get_user_agent(request_text)
+        if user_agent:
+            return f"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {len(user_agent)}\r\n\r\n{user_agent}"
+        else:
+            return "HTTP/1.1 400 Bad Request\r\n\r\n"
     else:
         return "HTTP/1.1 404 Not Found\r\n\r\n"
+
 
 def main():
     with socket.create_server(("localhost",4221)) as serve_sockt:
