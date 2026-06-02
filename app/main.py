@@ -1,4 +1,5 @@
 import os
+import sys
 import socket  # noqa: F401
 import threading  # noqa: F401
 
@@ -21,7 +22,7 @@ def get_user_agent(request_text):
             return line[len("user-agent: "):]
     return None
 
-def handle_request(request_text):
+def handle_request(request_text, base_dir):
     path = url_endpoint_parser(request_text)
     if path == "/":
         return "HTTP/1.1 200 OK\r\n\r\n"
@@ -37,7 +38,7 @@ def handle_request(request_text):
             return "HTTP/1.1 400 Bad Request\r\n\r\n"
     elif path.startswith("/files/"):
         filename = path[len("/files/"):]
-        file_path = os.path.join("/tmp", filename)
+        file_path = os.path.join(base_dir, filename)
         if os.path.isfile(file_path):
             with open(file_path, "rb") as f:
                 body = f.read()
@@ -51,21 +52,28 @@ def handle_request(request_text):
     else:
         return "HTTP/1.1 404 Not Found\r\n\r\n"
 
-def handle_client(connection, addr):
+def handle_client(connection, addr, base_dir):
     request_text = connection.recv(1024).decode('utf-8')
-    response = handle_request(request_text)
+    response = handle_request(request_text,base_dir)
     if isinstance(response, str):
         response = response.encode('utf-8')
     connection.sendall(response)
     print(f"Address: {addr}")
     connection.close()
 
+def get_base_directory():
+    base_dir = "/tmp"
+    if len(sys.argv) >= 3 and sys.argv[1] == "--directory":
+        base_dir = sys.argv[2]
+    return base_dir
+
 def main():
+    base_dir = get_base_directory()
     with socket.create_server(("localhost",4221)) as serve_sockt:
-        print("Server is listening on localhost:4221")
+        print("Server is listening on localhost:4221 with base directory:", base_dir)
         while True:
             connection, addr =serve_sockt.accept()
-            client_thread = threading.Thread(target=handle_client, args=(connection, addr))
+            client_thread = threading.Thread(target=handle_client, args=(connection, addr, base_dir))
             client_thread.daemon = True # Daemonize thread to ensure it exits when the main program does
             client_thread.start()
 
