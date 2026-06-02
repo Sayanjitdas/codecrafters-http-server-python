@@ -1,3 +1,4 @@
+import os
 import socket  # noqa: F401
 import threading  # noqa: F401
 
@@ -34,13 +35,28 @@ def handle_request(request_text):
             return f"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {len(user_agent)}\r\n\r\n{user_agent}"
         else:
             return "HTTP/1.1 400 Bad Request\r\n\r\n"
+    elif path.startswith("/files/"):
+        filename = path[len("/files/"):]
+        file_path = os.path.join("/tmp", filename)
+        if os.path.isfile(file_path):
+            with open(file_path, "rb") as f:
+                body = f.read()
+            headers = (
+                "HTTP/1.1 200 OK\r\n"
+                "Content-Type: application/octet-stream\r\n"
+                f"Content-Length: {len(body)}\r\n\r\n"
+            )
+            return headers.encode("utf-8") + body
+        return "HTTP/1.1 404 Not Found\r\n\r\n"
     else:
         return "HTTP/1.1 404 Not Found\r\n\r\n"
 
 def handle_client(connection, addr):
-    request_text = (connection.recv(1024).decode('utf-8'))
-    response_text = handle_request(request_text)
-    connection.sendall(response_text.encode('utf-8'))
+    request_text = connection.recv(1024).decode('utf-8')
+    response = handle_request(request_text)
+    if isinstance(response, str):
+        response = response.encode('utf-8')
+    connection.sendall(response)
     print(f"Address: {addr}")
     connection.close()
 
