@@ -3,40 +3,72 @@ import sys
 import socket  # noqa: F401
 import threading  # noqa: F401
 
-def url_endpoint_parser(request_text):
-    """
-    Parses the URL endpoint and returns the decoded path.
-    """
-    lines = request_text.splitlines()
-    method, path, version = lines[0].split()
-    print(f"Method: {method}")
-    print(f"Path: {path}")
-    print(f"Version: {version}")
-    return path
+def parse_headers(connection):
+    headers = {}
+    raw_bytes = b''
+    body_bytes = b''
+    while b'\r\n\r\n' not in raw_bytes:
+        chunk = connection.recv(1024)
+        if not chunk:
+            break
+        raw_bytes += chunk
 
-def get_user_agent(request_text):
-    lines = request_text.splitlines()
-    for line in lines:
-        line = line.strip().lower()
-        if line.startswith("user-agent:"):
-            return line[len("user-agent: "):]
-    return None
+    # split headers and body
+    header_end = raw_bytes.find(b'\r\n\r\n')
+    if header_end == -1:
+        return headers, body_bytes  # No headers found, return empty dict
+    if header_end > 0:
+        # Keep only headers for parsing
+        header_bytes = raw_bytes[:header_end] 
+        # Get body if needed for future use the + 4 to skip the \r\n\r\n
+        body_bytes = raw_bytes[header_end + 4:] 
+        raw_data = header_bytes.decode('utf-8')
+        lines = raw_data.splitlines()
+        if lines:
+            request_line = lines[0]
+            method, path, version = request_line.split()
+            headers['method'] = method
+            headers['path'] = path
+            headers['version'] = version
+            for line in lines[1:]:
+                if line.strip() == "":
+                    break
+                key, value = line.split(":", 1)
+                headers[key.strip().lower()] = value.strip()
+        return headers,body_bytes
 
-def handle_request(request_text, base_dir):
-    path = url_endpoint_parser(request_text)
-    if path == "/":
+def parse_request(connection):
+    headers, raw_body = parse_headers(connection)
+    # parse the rest of the body if needed based on Content-Length or other headers
+    # For now, we'll just return the raw body as bytes, and the headers as a dictionary
+    if raw_body:
+        content_length = headers.get("Content-Length")        
+        if content_length:
+            content_length = int(content_length)
+            while len(raw_body) < content_length:
+                chunk = connection.recv(1024)
+                if not chunk:
+                    break
+                raw_body += chunk
+            print("Complete Body (bytes):", raw_body)
+    return headers, raw_body
+
+def handle_request(headers, raw_body, base_dir):
+    path = headers.get("path")
+    method = headers.get("method")
+    request_body = raw_body.decode('utf-8') if raw_body else ""
+    if path == "/" and method == "GET":
         return "HTTP/1.1 200 OK\r\n\r\n"
-    elif path.startswith("/echo/"):
+    elif path.startswith("/echo/") and method == "GET":
         echo_text = path[len("/echo/"):]
         print(f"Echo text: {echo_text}")
         return f"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {len(echo_text)}\r\n\r\n{echo_text}"
-    elif path == "/user-agent":
-        user_agent = get_user_agent(request_text)
-        if user_agent:
-            return f"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {len(user_agent)}\r\n\r\n{user_agent}"
+    elif path == "/user-agent" and method == "GET":
+        if "user-agent" in headers:
+            return f"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {len(headers['user-agent'])}\r\n\r\n{headers['user-agent']}"
         else:
             return "HTTP/1.1 400 Bad Request\r\n\r\n"
-    elif path.startswith("/files/"):
+    elif path.startswith("/files/") and method == "GET":
         filename = path[len("/files/"):]
         file_path = os.path.join(base_dir, filename)
         if os.path.isfile(file_path):
@@ -49,12 +81,25 @@ def handle_request(request_text, base_dir):
             )
             return headers.encode("utf-8") + body
         return "HTTP/1.1 404 Not Found\r\n\r\n"
+    elif path.startswith("/files/") and method == "POST":
+        file_name = path[len("/files/"):]
+        if not file_name:
+            return "HTTP/1.1 400 Bad Request\r\n\r\n"
+        file_path = os.path.join(base_dir, file_name)
+        with open(file_path, "w") as f:
+            f.write(request_body)
+        return "HTTP/1.1 201 Created\r\n\r\n"
     else:
         return "HTTP/1.1 404 Not Found\r\n\r\n"
 
 def handle_client(connection, addr, base_dir):
-    request_text = connection.recv(1024).decode('utf-8')
-    response = handle_request(request_text,base_dir)
+    headers, raw_body = parse_request(connection)
+    if not headers:
+        connection.sendall(b"HTTP/1.1 400 Bad Request\r\n\r\n")
+        connection.close()
+        return
+    print(f"Received request from {addr}: {headers}")
+    response = handle_request(headers,raw_body,base_dir)
     if isinstance(response, str):
         response = response.encode('utf-8')
     connection.sendall(response)
