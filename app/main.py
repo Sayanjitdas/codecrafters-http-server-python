@@ -60,22 +60,23 @@ def parse_request(connection):
             print("Complete Body (bytes):", raw_body)
     return headers, raw_body
 
-def build_str_response(status_code, body="", content_type="text/plain",request_headers=None):
+def header_response(content_type="text/plain",content_length=0, request_headers=None):
+    if request_headers and request_headers.get("accept-encoding","") == "gzip":
+        headers = f"Content-Type: {content_type}\r\nContent-Length: {content_length}\r\nContent-Encoding: {request_headers['accept-encoding']}\r\n\r\n"
+    else:
+        headers = f"Content-Type: {content_type}\r\nContent-Length: {content_length}\r\n\r\n"
+    return headers
+
+def str_response(status_code, body="", content_type="text/plain",request_headers=None):
     status_message = STATUS_MESSAGES.get(status_code, "Unknown Status")
     response_line = f"HTTP/1.1 {status_code} {status_message}\r\n"
-    if request_headers and request_headers.get("accept-encoding","") == "gzip":
-        headers = f"Content-Type: {content_type}\r\nContent-Length: {len(body)}\r\nContent-Encoding: {request_headers['accept-encoding']}\r\n\r\n"
-    else:
-        headers = f"Content-Type: {content_type}\r\nContent-Length: {len(body)}\r\n\r\n"
+    headers = header_response(content_type=content_type, content_length=len(body), request_headers=request_headers)
     return (response_line + headers + body).encode('utf-8')
 
-def build_bytes_response(status_code, body=b"", content_type="application/octet-stream",request_headers=None):
+def bytes_response(status_code, body=b"", content_type="application/octet-stream",request_headers=None):
     status_message = STATUS_MESSAGES.get(status_code, "Unknown Status")
     response_line = f"HTTP/1.1 {status_code} {status_message}\r\n"
-    if request_headers and request_headers.get("accept-encoding","") == "gzip":
-        headers = f"Content-Type: {content_type}\r\nContent-Length: {len(body)}\r\nContent-Encoding: {request_headers['accept-encoding']}\r\n\r\n"
-    else:
-        headers = f"Content-Type: {content_type}\r\nContent-Length: {len(body)}\r\n\r\n"
+    headers = header_response(content_type=content_type, content_length=len(body), request_headers=request_headers)
     return response_line.encode('utf-8') + headers.encode('utf-8') + body
 
 def handle_request(headers, raw_body, base_dir):
@@ -83,34 +84,34 @@ def handle_request(headers, raw_body, base_dir):
     method = headers.get("method")
     request_body = raw_body.decode('utf-8') if raw_body else ""
     if path == "/" and method == "GET":
-        return build_str_response(200,request_headers=headers)
+        return str_response(200,request_headers=headers)
     elif path.startswith("/echo/") and method == "GET":
         echo_text = path[len("/echo/"):]
         print(f"Echo text: {echo_text}")
-        return build_str_response(200, body=echo_text, content_type="text/plain",request_headers=headers)
+        return str_response(200, body=echo_text, content_type="text/plain",request_headers=headers)
     elif path == "/user-agent" and method == "GET":
         if "user-agent" in headers:
-            return build_str_response(200, body=headers["user-agent"], content_type="text/plain",request_headers=headers)
+            return str_response(200, body=headers["user-agent"], content_type="text/plain",request_headers=headers)
         else:
-            return build_str_response(400,request_headers=headers)
+            return str_response(400,request_headers=headers)
     elif path.startswith("/files/") and method == "GET":
         filename = path[len("/files/"):]
         file_path = os.path.join(base_dir, filename)
         if os.path.isfile(file_path):
             with open(file_path, "rb") as f:
                 body = f.read()
-            return build_bytes_response(200, body=body, content_type="application/octet-stream",request_headers=headers)
-        return build_str_response(404,request_headers=headers)
+            return bytes_response(200, body=body, content_type="application/octet-stream",request_headers=headers)
+        return str_response(404,request_headers=headers)
     elif path.startswith("/files/") and method == "POST":
         file_name = path[len("/files/"):]
         if not file_name:
-            return build_str_response(400,request_headers=headers)
+            return str_response(400,request_headers=headers)
         file_path = os.path.join(base_dir, file_name)
         with open(file_path, "w") as f:
             f.write(request_body)
-        return build_str_response(201,request_headers=headers)
+        return str_response(201,request_headers=headers)
     else:
-        return build_str_response(404,request_headers=headers)
+        return str_response(404,request_headers=headers)
 
 def handle_client(connection, addr, base_dir):
     headers, raw_body = parse_request(connection)
