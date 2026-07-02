@@ -3,6 +3,13 @@ import sys
 import socket  # noqa: F401
 import threading  # noqa: F401
 
+STATUS_MESSAGES = {
+    200: "OK",
+    201: "Created",
+    400: "Bad Request",
+    404: "Not Found"
+}
+
 def parse_headers(connection):
     headers = {}
     raw_bytes = b''
@@ -53,44 +60,57 @@ def parse_request(connection):
             print("Complete Body (bytes):", raw_body)
     return headers, raw_body
 
+def build_str_response(status_code, body="", content_type="text/plain",request_headers=None):
+    status_message = STATUS_MESSAGES.get(status_code, "Unknown Status")
+    response_line = f"HTTP/1.1 {status_code} {status_message}\r\n"
+    if request_headers and request_headers.get("accept-encoding","") == "gzip":
+        headers = f"Content-Type: {content_type}\r\nContent-Length: {len(body)}\r\nContent-Encoding: {request_headers['accept-encoding']}\r\n\r\n"
+    else:
+        headers = f"Content-Type: {content_type}\r\nContent-Length: {len(body)}\r\n\r\n"
+    return (response_line + headers + body).encode('utf-8')
+
+def build_bytes_response(status_code, body=b"", content_type="application/octet-stream",request_headers=None):
+    status_message = STATUS_MESSAGES.get(status_code, "Unknown Status")
+    response_line = f"HTTP/1.1 {status_code} {status_message}\r\n"
+    if request_headers and request_headers.get("accept-encoding","") == "gzip":
+        headers = f"Content-Type: {content_type}\r\nContent-Length: {len(body)}\r\nContent-Encoding: {request_headers['accept-encoding']}\r\n\r\n"
+    else:
+        headers = f"Content-Type: {content_type}\r\nContent-Length: {len(body)}\r\n\r\n"
+    return response_line.encode('utf-8') + headers.encode('utf-8') + body
+
 def handle_request(headers, raw_body, base_dir):
     path = headers.get("path")
     method = headers.get("method")
     request_body = raw_body.decode('utf-8') if raw_body else ""
     if path == "/" and method == "GET":
-        return "HTTP/1.1 200 OK\r\n\r\n"
+        return build_str_response(200,request_headers=headers)
     elif path.startswith("/echo/") and method == "GET":
         echo_text = path[len("/echo/"):]
         print(f"Echo text: {echo_text}")
-        return f"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {len(echo_text)}\r\n\r\n{echo_text}"
+        return build_str_response(200, body=echo_text, content_type="text/plain",request_headers=headers)
     elif path == "/user-agent" and method == "GET":
         if "user-agent" in headers:
-            return f"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {len(headers['user-agent'])}\r\n\r\n{headers['user-agent']}"
+            return build_str_response(200, body=headers["user-agent"], content_type="text/plain",request_headers=headers)
         else:
-            return "HTTP/1.1 400 Bad Request\r\n\r\n"
+            return build_str_response(400,request_headers=headers)
     elif path.startswith("/files/") and method == "GET":
         filename = path[len("/files/"):]
         file_path = os.path.join(base_dir, filename)
         if os.path.isfile(file_path):
             with open(file_path, "rb") as f:
                 body = f.read()
-            headers = (
-                "HTTP/1.1 200 OK\r\n"
-                "Content-Type: application/octet-stream\r\n"
-                f"Content-Length: {len(body)}\r\n\r\n"
-            )
-            return headers.encode("utf-8") + body
-        return "HTTP/1.1 404 Not Found\r\n\r\n"
+            return build_bytes_response(200, body=body, content_type="application/octet-stream",request_headers=headers)
+        return build_str_response(404,request_headers=headers)
     elif path.startswith("/files/") and method == "POST":
         file_name = path[len("/files/"):]
         if not file_name:
-            return "HTTP/1.1 400 Bad Request\r\n\r\n"
+            return build_str_response(400,request_headers=headers)
         file_path = os.path.join(base_dir, file_name)
         with open(file_path, "w") as f:
             f.write(request_body)
-        return "HTTP/1.1 201 Created\r\n\r\n"
+        return build_str_response(201,request_headers=headers)
     else:
-        return "HTTP/1.1 404 Not Found\r\n\r\n"
+        return build_str_response(404,request_headers=headers)
 
 def handle_client(connection, addr, base_dir):
     headers, raw_body = parse_request(connection)
@@ -100,8 +120,6 @@ def handle_client(connection, addr, base_dir):
         return
     print(f"Received request from {addr}: {headers}")
     response = handle_request(headers,raw_body,base_dir)
-    if isinstance(response, str):
-        response = response.encode('utf-8')
     connection.sendall(response)
     print(f"Address: {addr}")
     connection.close()
