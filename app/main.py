@@ -10,6 +10,28 @@ STATUS_MESSAGES = {
     404: "Not Found"
 }
 
+ENCODINGS = ["gzip", "deflate", "br"]
+
+def parse_accept_encoding(header_value):
+    """
+    Parse an Accept-Encoding header value into a list of encodings.
+    - Handles a single token or a comma-separated list.
+    - Strips optional quality values like `;q=0.8`.
+    - Normalizes to lowercase and ignores empty tokens.
+    Returns a list of encoding tokens (strings).
+    """
+    if not header_value:
+        return []
+    parts = [p.strip() for p in header_value.split(',')]
+    encs = []
+    for p in parts:
+        if not p:
+            continue
+        enc = p.split(';', 1)[0].strip().lower()
+        if enc:
+            encs.append(enc)
+    return encs
+
 def parse_headers(connection):
     headers = {}
     raw_bytes = b''
@@ -61,8 +83,15 @@ def parse_request(connection):
     return headers, raw_body
 
 def header_response(content_type="text/plain",content_length=0, request_headers=None):
-    if request_headers and request_headers.get("accept-encoding","") == "gzip":
-        headers = f"Content-Type: {content_type}\r\nContent-Length: {content_length}\r\nContent-Encoding: {request_headers['accept-encoding']}\r\n\r\n"
+    client_encoding = request_headers.get("accept-encoding") if request_headers else None
+    accepted_encodings = parse_accept_encoding(client_encoding)
+    content_encoding = None
+    for encoding in accepted_encodings:
+        if encoding in ENCODINGS:
+            content_encoding = encoding
+            break
+    if content_encoding:
+        headers = f"Content-Type: {content_type}\r\nContent-Length: {content_length}\r\nContent-Encoding: {content_encoding}\r\n\r\n"
     else:
         headers = f"Content-Type: {content_type}\r\nContent-Length: {content_length}\r\n\r\n"
     return headers
