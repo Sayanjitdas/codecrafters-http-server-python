@@ -2,6 +2,7 @@ import os
 import sys
 import socket  # noqa: F401
 import threading  # noqa: F401
+import gzip  # noqa: F401
 
 STATUS_MESSAGES = {
     200: "OK",
@@ -82,14 +83,23 @@ def parse_request(connection):
             print("Complete Body (bytes):", raw_body)
     return headers, raw_body
 
-def header_response(content_type="text/plain",content_length=0, request_headers=None):
+def get_content_encoding(request_headers):
     client_encoding = request_headers.get("accept-encoding") if request_headers else None
     accepted_encodings = parse_accept_encoding(client_encoding)
-    content_encoding = None
     for encoding in accepted_encodings:
+        if encoding == "*":
+            return "gzip"  # Default to gzip if any encoding is accepted
         if encoding in ENCODINGS:
-            content_encoding = encoding
-            break
+            return encoding
+    return None
+
+def compress_and_encode_body(body, encoding):
+    if encoding == "gzip":
+        return gzip.compress(body.encode('utf-8'))  # Compress the body using gzip
+    return body.encode('utf-8')
+
+def header_response(content_type="text/plain",content_length=0, request_headers=None):
+    content_encoding = get_content_encoding(request_headers)
     if content_encoding:
         headers = f"Content-Type: {content_type}\r\nContent-Length: {content_length}\r\nContent-Encoding: {content_encoding}\r\n\r\n"
     else:
@@ -99,8 +109,9 @@ def header_response(content_type="text/plain",content_length=0, request_headers=
 def str_response(status_code, body="", content_type="text/plain",request_headers=None):
     status_message = STATUS_MESSAGES.get(status_code, "Unknown Status")
     response_line = f"HTTP/1.1 {status_code} {status_message}\r\n"
+    body = compress_and_encode_body(body, get_content_encoding(request_headers))
     headers = header_response(content_type=content_type, content_length=len(body), request_headers=request_headers)
-    return (response_line + headers + body).encode('utf-8')
+    return response_line.encode('utf-8') + headers.encode('utf-8') + body
 
 def bytes_response(status_code, body=b"", content_type="application/octet-stream",request_headers=None):
     status_message = STATUS_MESSAGES.get(status_code, "Unknown Status")
