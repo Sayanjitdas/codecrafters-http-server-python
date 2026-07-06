@@ -153,17 +153,29 @@ def handle_request(headers, raw_body, base_dir):
     else:
         return str_response(404,request_headers=headers)
 
+def is_connection_closed(headers):
+    connection_header = headers.get("connection","")
+    http_version = headers.get("version","")
+    if http_version == "HTTP/1.0" and connection_header.lower() != "keep-alive":
+        return True
+    if connection_header.lower() == "close":
+        return True
+    return False
+
 def handle_client(connection, addr, base_dir):
-    headers, raw_body = parse_request(connection)
-    if not headers:
-        connection.sendall(b"HTTP/1.1 400 Bad Request\r\n\r\n")
-        connection.close()
-        return
-    print(f"Received request from {addr}: {headers}")
-    response = handle_request(headers,raw_body,base_dir)
-    connection.sendall(response)
-    print(f"Address: {addr}")
-    connection.close()
+    while True:
+        headers, raw_body = parse_request(connection)
+        if not headers:
+            connection.sendall(b"HTTP/1.1 400 Bad Request\r\n\r\n")
+            connection.close()
+            break
+        print(f"Received request from {addr}: {headers}")
+        response = handle_request(headers,raw_body,base_dir)
+        connection.sendall(response)
+        print(f"Address: {addr}")
+        if is_connection_closed(headers):
+            connection.close()
+            break
 
 def get_base_directory():
     base_dir = "/tmp"
