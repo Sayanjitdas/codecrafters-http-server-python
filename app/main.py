@@ -33,55 +33,57 @@ def parse_accept_encoding(header_value):
             encs.append(enc)
     return encs
 
-def parse_headers(connection):
+def parse_headers(connection, buffer):
     headers = {}
-    raw_bytes = b''
-    body_bytes = b''
+    raw_bytes = buffer
     while b'\r\n\r\n' not in raw_bytes:
         chunk = connection.recv(1024)
         if not chunk:
             break
         raw_bytes += chunk
 
-    # split headers and body
     header_end = raw_bytes.find(b'\r\n\r\n')
     if header_end == -1:
-        return headers, body_bytes  # No headers found, return empty dict
-    if header_end > 0:
-        # Keep only headers for parsing
-        header_bytes = raw_bytes[:header_end] 
-        # Get body if needed for future use the + 4 to skip the \r\n\r\n
-        body_bytes = raw_bytes[header_end + 4:] 
-        raw_data = header_bytes.decode('utf-8')
-        lines = raw_data.splitlines()
-        if lines:
-            request_line = lines[0]
-            method, path, version = request_line.split()
-            headers['method'] = method
-            headers['path'] = path
-            headers['version'] = version
-            for line in lines[1:]:
-                if line.strip() == "":
-                    break
-                key, value = line.split(":", 1)
-                headers[key.strip().lower()] = value.strip()
-        return headers,body_bytes
+        return headers, raw_bytes
 
-def parse_request(connection):
-    headers, raw_body = parse_headers(connection)
-    # parse the rest of the body if needed based on Content-Length or other headers
-    # For now, we'll just return the raw body as bytes, and the headers as a dictionary
-    if raw_body:
-        content_length = headers.get("Content-Length")        
-        if content_length:
-            content_length = int(content_length)
-            while len(raw_body) < content_length:
-                chunk = connection.recv(1024)
-                if not chunk:
-                    break
-                raw_body += chunk
-            print("Complete Body (bytes):", raw_body)
-    return headers, raw_body
+    header_bytes = raw_bytes[:header_end]
+    remaining_bytes = raw_bytes[header_end + 4:]
+    raw_data = header_bytes.decode('utf-8')
+    lines = raw_data.splitlines()
+    if lines:
+        request_line = lines[0]
+        method, path, version = request_line.split()
+        headers['method'] = method
+        headers['path'] = path
+        headers['version'] = version
+        for line in lines[1:]:
+            if line.strip() == "":
+                break
+            key, value = line.split(":", 1)
+            headers[key.strip().lower()] = value.strip()
+
+    return headers, remaining_bytes
+
+
+def parse_request(connection, buffer):
+    headers, remaining_bytes = parse_headers(connection, buffer)
+    if not headers:
+        return headers, b"", remaining_bytes
+
+    content_length = headers.get("content-length")
+    if not content_length:
+        return headers, b"", remaining_bytes
+
+    content_length = int(content_length)
+    while len(remaining_bytes) < content_length:
+        chunk = connection.recv(1024)
+        if not chunk:
+            break
+        remaining_bytes += chunk
+
+    raw_body = remaining_bytes[:content_length]
+    next_buffer = remaining_bytes[content_length:]
+    return headers, raw_body, next_buffer
 
 def get_content_encoding(request_headers):
     client_encoding = request_headers.get("accept-encoding") if request_headers else None
@@ -93,18 +95,33 @@ def get_content_encoding(request_headers):
             return encoding
     return None
 
+def get_connection_closed(request_headers):
+    print("Request Headers for Connection Check:", request_headers)
+    if request_headers is None:
+        return False
+    else:
+        connection_header = request_headers.get("connection","") if request_headers else ""
+        print(connection_header.lower() == "close")
+        return connection_header.lower() == "close"
+
 def compress_and_encode_body(body, encoding):
     if encoding == "gzip":
         return gzip.compress(body.encode('utf-8'))  # Compress the body using gzip
     return body.encode('utf-8')
 
 def header_response(content_type="text/plain",content_length=0, request_headers=None):
+    crlf = "\r\n"
+    header_lines = [
+        f"Content-Type: {content_type}",
+        f"Content-Length: {content_length}"
+    ]
     content_encoding = get_content_encoding(request_headers)
+    connection_closed = get_connection_closed(request_headers)
     if content_encoding:
-        headers = f"Content-Type: {content_type}\r\nContent-Length: {content_length}\r\nContent-Encoding: {content_encoding}\r\n\r\n"
-    else:
-        headers = f"Content-Type: {content_type}\r\nContent-Length: {content_length}\r\n\r\n"
-    return headers
+        header_lines.append(f"Content-Encoding: {content_encoding}")
+    if connection_closed:
+        header_lines.append("Connection: close")
+    return crlf.join(header_lines) + crlf + crlf
 
 def str_response(status_code, body="", content_type="text/plain",request_headers=None):
     status_message = STATUS_MESSAGES.get(status_code, "Unknown Status")
@@ -163,8 +180,9 @@ def is_connection_closed(headers):
     return False
 
 def handle_client(connection, addr, base_dir):
+    buffer=b""
     while True:
-        headers, raw_body = parse_request(connection)
+        headers, raw_body, buffer = parse_request(connection,buffer)
         if not headers:
             connection.sendall(b"HTTP/1.1 400 Bad Request\r\n\r\n")
             connection.close()
@@ -172,7 +190,6 @@ def handle_client(connection, addr, base_dir):
         print(f"Received request from {addr}: {headers}")
         response = handle_request(headers,raw_body,base_dir)
         connection.sendall(response)
-        print(f"Address: {addr}")
         if is_connection_closed(headers):
             connection.close()
             break
